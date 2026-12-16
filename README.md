@@ -126,9 +126,11 @@ PgUp/PgDn (or Ctrl+U/Ctrl+D) scroll details. Home/End jump to the first/last
 task. Changes from other commands refresh automatically every two seconds;
 `r` checks immediately. Press `q` or Ctrl+C to quit.
 
-Click **+ Add task** or press `+` to open a form with a required title and
-an optional multiline Markdown description. Use Tab to move between fields,
-Ctrl+S or **Create task** to save, and Esc to return to the list.
+Click **+ Add task** or press `+` to open the form. A title is required.
+Add a multiline Markdown description, choose priority (P0–P9), type, and
+status, or enter comma-separated tags and dependency task IDs. Use Tab to
+move between fields, ←/→ to change a choice, Ctrl+S or **Create task** to
+save, and Esc to return to the list.
 
 ### Web UI
 

@@ -223,7 +223,7 @@ func TestAddTaskFromForm(t *testing.T) {
 		t.Fatalf("add button is not aligned to the right: %q", header)
 	}
 	m = update(m, tea.MouseMsg{X: m.width - 1, Button: tea.MouseButtonLeft})
-	if m.form == nil || !m.form.title.Focused() {
+	if m.form == nil || !m.form.fields[titleField].input.Focused() {
 		t.Fatal("clicking Add task did not focus the title")
 	}
 	m = update(m, tea.KeyMsg{Type: tea.KeyEsc})
@@ -243,15 +243,17 @@ func TestAddTaskFromForm(t *testing.T) {
 	m = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("## Steps")})
 	m = update(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("- Keep Markdown")})
-	m = update(m, tea.KeyMsg{Type: tea.KeyTab})
+	m = update(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = update(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	store.err = errors.New("store unavailable")
 	next, submit := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = update(next.(model), submit())
-	if m.form == nil || !errors.Is(m.form.err, store.err) || m.form.title.Value() != "Render C++" {
+	if m.form == nil || !errors.Is(m.form.err, store.err) || m.form.fields[titleField].input.Value() != "Render C++" {
 		t.Fatal("a failed write did not preserve the filled form")
 	}
 	store.err = nil
-	next, submit = m.Update(tea.MouseMsg{X: m.form.inset, Y: 1 + m.form.createRow(), Button: tea.MouseButtonLeft})
+	buttonY := m.form.fields[createButton].bounds.Min.Y - m.form.top + 1
+	next, submit = m.Update(tea.MouseMsg{X: m.form.inset, Y: buttonY, Button: tea.MouseButtonLeft})
 	m = next.(model)
 	if _, duplicate := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS}); duplicate != nil {
 		t.Fatal("form accepted a duplicate submission while saving")
@@ -261,7 +263,46 @@ func TestAddTaskFromForm(t *testing.T) {
 	if m.form != nil || m.visible[m.selected].ID != 10 || !strings.Contains(m.View(), "Added task #10") {
 		t.Fatal("the new task did not appear selected in the refreshed list")
 	}
-	if store.added.Title != "Render C++" || store.added.Description != "## Steps\n- Keep Markdown" || store.added.Status != "open" {
+	if store.added.Title != "Render C++" || store.added.Description != "## Steps\n- Keep Markdown" || store.added.Status != "open" || store.added.Priority != "P2" || store.added.Type != "task" {
 		t.Fatalf("unexpected task: %+v", store.added)
+	}
+}
+
+func TestAddTaskMetadata(t *testing.T) {
+	store := &writableReader{}
+	f := newTaskForm(30, 12)
+	f.fields[titleField].input.SetValue("Fix the layout")
+	f.focus(priorityField)
+	f.update(tea.KeyMsg{Type: tea.KeyLeft}, store)
+	f.update(tea.KeyMsg{Type: tea.KeyTab}, store)
+	f.update(tea.KeyMsg{Type: tea.KeyLeft}, store)
+	f.update(tea.KeyMsg{Type: tea.KeyTab}, store)
+	f.update(tea.KeyMsg{Type: tea.KeyLeft}, store)
+	if f.fields[statusField].bounds.Max.Y > f.top+f.rows {
+		t.Fatal("Tab did not scroll the status field into view")
+	}
+	for _, size := range [][2]int{{1, 1}, {30, 12}, {50, 16}, {80, 24}} {
+		f.resize(size[0], size[1])
+		m := model{form: f, width: size[0], height: size[1]}
+		if view := m.View(); lipgloss.Height(view) > size[1] || lipgloss.Width(view) > size[0] {
+			t.Fatalf("form view overflows at %dx%d", size[0], size[1])
+		}
+	}
+	f.fields[tagsField].input.SetValue("Needs Review")
+	f.submit(store)
+	if f.err == nil || f.saving || f.focused != tagsField {
+		t.Fatal("invalid tag was accepted")
+	}
+	f.fields[tagsField].input.SetValue("API, web-ui, api")
+	f.fields[dependenciesField].input.SetValue("0, #4")
+	f.submit(store)
+	if f.err == nil || f.saving || f.focused != dependenciesField {
+		t.Fatal("invalid dependency was accepted")
+	}
+	f.fields[dependenciesField].input.SetValue("#1, 4, 1")
+	result := f.submit(store)().(taskAddedMsg)
+	if result.err != nil || store.added.Priority != "P1" || store.added.Type != "bug" || store.added.Status != "draft" ||
+		!reflect.DeepEqual(store.added.Tags, meads.Tags{"api", "web-ui"}) || !reflect.DeepEqual(store.added.DependsOn, []int{1, 4}) {
+		t.Fatalf("unexpected task: %+v (%v)", store.added, result.err)
 	}
 }
