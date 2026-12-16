@@ -490,5 +490,11 @@ func (m model) View() string {
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, m.width, "")
 	}
-	return lipgloss.NewStyle().Width(m.width).Height(m.height).Foreground(foreground).Background(background).Render(strings.Join(lines, "\n"))
+	canvas := lipgloss.NewStyle().Foreground(foreground).Background(background)
+	// Nested styles reset the terminal colors. Restore the canvas colors after
+	// either spelling of an SGR reset, using the terminal's current color profile.
+	defaults, _, _ := strings.Cut(canvas.Render(" "), " ")
+	const reset = "\x1b[0m"
+	content := strings.NewReplacer(reset, reset+defaults, ansi.ResetStyle, ansi.ResetStyle+defaults).Replace(strings.Join(lines, "\n"))
+	return canvas.Width(m.width).Height(m.height).Render(content)
 }

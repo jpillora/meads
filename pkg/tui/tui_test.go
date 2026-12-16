@@ -9,7 +9,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/cellbuf"
 	"github.com/jpillora/meads/pkg/meads"
+	"github.com/muesli/termenv"
 )
 
 func fixture() []meads.Task {
@@ -78,6 +80,33 @@ func TestResponsiveViews(t *testing.T) {
 		t.Fatal("narrow detail should fill terminal")
 	}
 }
+
+func TestViewPaintsEveryCell(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+
+	m := readyModel()
+	m.tasks[2].Description = "Plain **bold** text with [a link](https://example.com).\n\n```go\nvar n = 42\n```"
+	m.refilter()
+	for _, width := range []int{80, 120} {
+		for _, details := range []bool{false, true} {
+			m.details = details
+			m = update(m, tea.WindowSizeMsg{Width: width, Height: 24})
+			screen := cellbuf.NewBuffer(m.width, m.height)
+			cellbuf.SetContent(screen, m.View())
+			for row := 0; row < m.height; row++ {
+				for col := 0; col < m.width; col++ {
+					cell := screen.Cell(col, row)
+					if cell == nil || cell.Style.Bg == nil {
+						t.Fatalf("width=%d details=%v: default terminal background at row %d, column %d", width, details, row, col)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestNavigationSearchAndRefresh(t *testing.T) {
 	m := readyModel()
 	m = update(m, tea.WindowSizeMsg{Width: 60, Height: 10})
