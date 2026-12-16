@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
 	"github.com/jpillora/meads/pkg/meads"
 	"github.com/muesli/termenv"
@@ -187,5 +188,80 @@ func TestLargeListSelectionRemainsVisible(t *testing.T) {
 		if m.starts[m.selected] < m.list.YOffset || m.ends[m.selected] > m.list.YOffset+m.list.Height {
 			t.Fatalf("selection %d outside viewport", m.selected)
 		}
+	}
+}
+
+type writableReader struct {
+	reader
+	added meads.Task
+	err   error
+}
+
+func (r *writableReader) Get(ids []int) ([]meads.Task, error) {
+	tasks, err := r.reader.Get(ids)
+	if r.added.ID != 0 {
+		tasks = append(tasks, r.added)
+	}
+	return tasks, err
+}
+
+func (r *writableReader) Add(task meads.Task) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	task.ID = 10
+	r.added, r.revision = task, "after add"
+	return task.ID, nil
+}
+
+func TestAddTaskFromForm(t *testing.T) {
+	store := &writableReader{reader: reader{revision: "before add"}}
+	m := update(newModel(store), tea.WindowSizeMsg{Width: 55, Height: 24})
+	m = update(m, m.load()())
+	header, _, _ := strings.Cut(ansi.Strip(m.View()), "\n")
+	if lipgloss.Width(header) != m.width || !strings.HasSuffix(header, " + Add task ") {
+		t.Fatalf("add button is not aligned to the right: %q", header)
+	}
+	m = update(m, tea.MouseMsg{X: m.width - 1, Button: tea.MouseButtonLeft})
+	if m.form == nil || !m.form.title.Focused() {
+		t.Fatal("clicking Add task did not focus the title")
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.form != nil || store.added.ID != 0 {
+		t.Fatal("Escape did not cancel task creation")
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("+")})
+	if m.form == nil {
+		t.Fatal("plus did not open the form")
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.form.err == nil || m.form.saving {
+		t.Fatal("empty title was accepted")
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("Render C++")})
+	m = update(m, tea.KeyMsg{Type: tea.KeyTab})
+	m = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("## Steps")})
+	m = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("- Keep Markdown")})
+	m = update(m, tea.KeyMsg{Type: tea.KeyTab})
+	store.err = errors.New("store unavailable")
+	next, submit := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = update(next.(model), submit())
+	if m.form == nil || !errors.Is(m.form.err, store.err) || m.form.title.Value() != "Render C++" {
+		t.Fatal("a failed write did not preserve the filled form")
+	}
+	store.err = nil
+	next, submit = m.Update(tea.MouseMsg{X: m.form.inset, Y: 1 + m.form.createRow(), Button: tea.MouseButtonLeft})
+	m = next.(model)
+	if _, duplicate := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS}); duplicate != nil {
+		t.Fatal("form accepted a duplicate submission while saving")
+	}
+	next, refresh := m.Update(submit())
+	m = update(next.(model), refresh())
+	if m.form != nil || m.visible[m.selected].ID != 10 || !strings.Contains(m.View(), "Added task #10") {
+		t.Fatal("the new task did not appear selected in the refreshed list")
+	}
+	if store.added.Title != "Render C++" || store.added.Description != "## Steps\n- Keep Markdown" || store.added.Status != "open" {
+		t.Fatalf("unexpected task: %+v", store.added)
 	}
 }

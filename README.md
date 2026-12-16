@@ -107,14 +107,14 @@ md doctor                             Detect and fix duplicate task IDs (in git 
 md prime                              Print LLM context for using md
 md mcp                                Start MCP server over stdio
 md webui                              Launch web UI for the current task store
-md tui                                Browse tasks in a read-only terminal UI
+md tui                                Browse and add tasks in a terminal UI
 md --verbose update <id> ...          Show actions and elapsed timings on stderr (-V also works)
 ```
 
 ### Terminal UI
 
 Run `md tui` to browse the current task store (git, Markdown, or CSV) in a
-read-only Charmbracelet UI with the web UI's dark colors. Tasks are grouped
+Charmbracelet UI with the web UI's dark colors. Tasks are grouped
 by in progress, ready, then not ready, with priority and ID sorting within
 each group. Closed and deleted tasks are hidden; drafts and blocked tasks
 appear under not ready. Missing or deleted dependencies count as satisfied.
@@ -124,7 +124,11 @@ search titles, descriptions, IDs, tags, or status, and Esc to return or clear th
 Details appear beside the list on wide terminals and fill narrow terminals;
 PgUp/PgDn (or Ctrl+U/Ctrl+D) scroll details. Home/End jump to the first/last
 task. Changes from other commands refresh automatically every two seconds;
-`r` checks immediately. Press `q` or Ctrl+C to quit. The TUI never edits tasks.
+`r` checks immediately. Press `q` or Ctrl+C to quit.
+
+Click **+ Add task** or press `+` to open a form with a required title and
+an optional multiline Markdown description. Use Tab to move between fields,
+Ctrl+S or **Create task** to save, and Esc to return to the list.
 
 ### Web UI
 

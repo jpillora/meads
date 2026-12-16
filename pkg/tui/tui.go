@@ -1,8 +1,10 @@
-// Package tui provides a read-only terminal browser for any Meads task store.
+// Package tui provides a terminal browser for Meads task stores.
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +19,7 @@ import (
 	"github.com/jpillora/meads/pkg/meads"
 )
 
-// Reader deliberately excludes mutations: browsing cannot change tasks.
+// Reader is the browsing interface. Stores with an Add method also enable task creation.
 type Reader interface {
 	Get([]int) ([]meads.Task, error)
 	Revision() (string, error)
@@ -29,14 +31,16 @@ func Run(store Reader) error {
 }
 
 var (
-	background = lipgloss.Color("#0d1117")
-	foreground = lipgloss.Color("#e6edf3")
-	muted      = lipgloss.Color("#8b949e")
-	border     = lipgloss.Color("#30363d")
-	accent     = lipgloss.Color("#2f81f7")
-	card       = lipgloss.Color("#161b22")
-	success    = lipgloss.Color("#3fb950")
-	warning    = lipgloss.Color("#d29922")
+	background   = lipgloss.Color("#0d1117")
+	foreground   = lipgloss.Color("#e6edf3")
+	muted        = lipgloss.Color("#8b949e")
+	border       = lipgloss.Color("#30363d")
+	accent       = lipgloss.Color("#2f81f7")
+	card         = lipgloss.Color("#161b22")
+	success      = lipgloss.Color("#3fb950")
+	warning      = lipgloss.Color("#d29922")
+	purple       = lipgloss.Color("#b392f0")
+	purpleButton = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Background(lipgloss.Color("#8250df"))
 )
 
 func clean(s string) string {
@@ -136,6 +140,9 @@ func tick() tea.Cmd { return tea.Tick(2*time.Second, func(time.Time) tea.Msg { r
 
 type model struct {
 	store                       Reader
+	adder                       taskAdder
+	form                        *taskForm
+	addedID                     int
 	tasks, visible              []meads.Task
 	all                         map[int]meads.Task
 	selected, width, height     int
@@ -149,11 +156,16 @@ type model struct {
 }
 
 func newModel(store Reader) model {
-	return model{store: store, loading: true, list: viewport.New(0, 0), detail: viewport.New(0, 0)}
+	adder, _ := store.(taskAdder)
+	return model{store: store, adder: adder, loading: true, list: viewport.New(0, 0), detail: viewport.New(0, 0)}
 }
 func (m model) load() tea.Cmd {
 	return func() tea.Msg {
 		revision, err := m.store.Revision()
+		if errors.Is(err, fs.ErrNotExist) && m.adder != nil {
+			// A file-backed store creates its task file on the first add.
+			return loadedMsg{unchanged: m.loaded && m.revision == ""}
+		}
 		if err != nil {
 			return loadedMsg{err: err}
 		}
@@ -172,12 +184,27 @@ func (m *model) refilter() {
 	}
 	m.visible, m.all = visibleTasks(m.tasks, m.query)
 	m.selected = min(m.selected, max(0, len(m.visible)-1))
+	m.selectTask(id)
+}
+func (m *model) selectTask(id int) {
 	for i, t := range m.visible {
 		if t.ID == id {
 			m.selected = i
 			break
 		}
 	}
+}
+
+func (m *model) openTaskForm() tea.Cmd {
+	m.form = newTaskForm(m.width, m.height)
+	return m.form.focus(titleField)
+}
+
+func (m model) addButtonLabel() string {
+	if m.width < 24 {
+		return "+"
+	}
+	return " + Add task "
 }
 func (m *model) resize() {
 	w := max(1, m.width)
@@ -239,6 +266,9 @@ func (m *model) rebuild(resetDetail bool) {
 	}
 	if len(cards) == 0 {
 		message := "No active tasks. Run md add to create one."
+		if m.adder != nil {
+			message = "No active tasks. Press + to add one."
+		}
 		if m.query != "" {
 			message = "No tasks match your search."
 		}
@@ -338,6 +368,21 @@ func (m *model) renderDetail(reset bool) {
 }
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case taskAddedMsg:
+		if msg.err != nil {
+			m.form.saving, m.form.err = false, msg.err
+			cmd := m.form.focus(m.form.focused)
+			return m, cmd
+		}
+		m.form, m.addedID = nil, msg.id
+		m.query, m.searching, m.details = "", false, false
+		m.refilter()
+		m.selectTask(m.addedID)
+		m.rebuild(true)
+		if !m.loading {
+			m.loading = true
+			return m, m.load()
+		}
 	case loadedMsg:
 		m.loading = false
 		m.err = msg.err
@@ -349,7 +394,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loaded = true
 			m.revision = msg.revision
 			m.tasks = msg.tasks
+			_, hadAddedTask := m.all[m.addedID]
 			m.refilter()
+			if m.addedID != 0 && !hadAddedTask {
+				m.selectTask(m.addedID)
+			}
 			reset := m.selected < len(m.visible) && m.visible[m.selected].ID != oldID
 			m.rebuild(reset)
 		}
@@ -365,9 +414,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.form != nil {
+			m.form.resize(m.width, m.height)
+		}
 		m.rebuild(false)
 	case tea.KeyMsg:
 		key := msg.String()
+		if m.form != nil {
+			if key == "esc" && !m.form.saving {
+				m.form = nil
+				return m, nil
+			}
+			if key != "ctrl+c" || m.form.saving {
+				cmd := m.form.update(msg, m.adder)
+				return m, cmd
+			}
+		}
 		if key == "ctrl+c" {
 			return m, tea.Quit
 		}
@@ -397,6 +459,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "q":
 			return m, tea.Quit
+		case "+":
+			if m.adder != nil && !msg.Paste {
+				cmd := m.openTaskForm()
+				return m, cmd
+			}
 		case "/":
 			m.searching = true
 		case "esc":
@@ -443,6 +510,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseMsg:
+		if m.form != nil {
+			cmd := m.form.update(msg, m.adder)
+			return m, cmd
+		}
+		if m.adder != nil && msg.Y == 0 && msg.X >= m.width-len(m.addButtonLabel()) && msg.X < m.width && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			cmd := m.openTaskForm()
+			return m, cmd
+		}
 		var cmd tea.Cmd
 		if m.details && (m.width < 100 || msg.X > m.list.Width) {
 			m.detail, cmd = m.detail.Update(msg)
@@ -450,6 +525,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.list, cmd = m.list.Update(msg)
 		}
 		return m, cmd
+	default:
+		if m.form != nil {
+			cmd := m.form.update(msg, m.adder)
+			return m, cmd
+		}
 	}
 	return m, nil
 }
@@ -457,13 +537,28 @@ func (m model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}
-	header := lipgloss.NewStyle().Bold(true).Foreground(accent).Render(" meads") + lipgloss.NewStyle().Foreground(muted).Render(fmt.Sprintf(" / tasks · %d · read only", len(m.visible)))
+	brand := lipgloss.NewStyle().Bold(true).Foreground(accent).Render(" meads")
+	secondary := lipgloss.NewStyle().Foreground(muted)
+	if m.form != nil {
+		return m.paint(append([]string{brand + secondary.Render(" / New task")}, m.form.view()...))
+	}
+	header := brand + secondary.Render(fmt.Sprintf(" / tasks · %d", len(m.visible)))
+	if m.adder == nil {
+		header += secondary.Render(" · read only")
+	} else {
+		label := m.addButtonLabel()
+		width := m.width - len(label)
+		header = ansi.Truncate(header, width, "")
+		header += strings.Repeat(" ", width-lipgloss.Width(header)) + purpleButton.Render(label)
+	}
 	search := " / search"
 	if m.query != "" || m.searching {
 		search = " / " + oneLine(m.query)
 		if m.searching {
 			search += "▏"
 		}
+	} else if m.addedID != 0 {
+		search += secondary.Render(fmt.Sprintf("   ·   Added task #%d", m.addedID))
 	}
 	body := m.list.View()
 	if m.details {
@@ -483,7 +578,10 @@ func (m model) View() string {
 	if m.err != nil {
 		footer = " Refresh failed: " + oneLine(m.err.Error()) + " · r retry · q quit"
 	}
-	lines := strings.Split(header+"\n"+search+"\n"+body+"\n"+footer, "\n")
+	return m.paint(strings.Split(header+"\n"+search+"\n"+body+"\n"+footer, "\n"))
+}
+
+func (m model) paint(lines []string) string {
 	if len(lines) > m.height {
 		lines = lines[:m.height]
 	}
@@ -491,10 +589,13 @@ func (m model) View() string {
 		lines[i] = ansi.Truncate(line, m.width, "")
 	}
 	canvas := lipgloss.NewStyle().Foreground(foreground).Background(background)
+	return canvas.Width(m.width).Height(m.height).Render(restoreColors(canvas, strings.Join(lines, "\n")))
+}
+
+func restoreColors(style lipgloss.Style, content string) string {
 	// Nested styles reset the terminal colors. Restore the canvas colors after
 	// either spelling of an SGR reset, using the terminal's current color profile.
-	defaults, _, _ := strings.Cut(canvas.Render(" "), " ")
+	defaults, _, _ := strings.Cut(style.Render(" "), " ")
 	const reset = "\x1b[0m"
-	content := strings.NewReplacer(reset, reset+defaults, ansi.ResetStyle, ansi.ResetStyle+defaults).Replace(strings.Join(lines, "\n"))
-	return canvas.Width(m.width).Height(m.height).Render(content)
+	return strings.NewReplacer(reset, reset+defaults, ansi.ResetStyle, ansi.ResetStyle+defaults).Replace(content)
 }

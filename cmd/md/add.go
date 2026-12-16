@@ -173,17 +173,25 @@ func (c *addCmd) Run() error {
 	if description != "" {
 		t.Description = description
 	}
-	ts, err := g.tasks()
+	id, err := g.addTask(t)
 	if err != nil {
 		return err
 	}
+	fmt.Printf("added task %d\n", id)
+	return nil
+}
+
+func (g *globals) addTask(t meads.Task) (int, error) {
+	ts, err := g.tasks()
+	if err != nil {
+		return 0, err
+	}
 	id, err := ts.Add(t)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	t.ID = id
 	postWebhook(g, "add", t)
 	scheduleSync(g)
-	fmt.Printf("added task %d\n", id)
-	return nil
+	return id, nil
 }
