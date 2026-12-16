@@ -1,1 +1,1 @@
-{"id":113,"title":"Release v0.43.0","status":"open","priority":"P2","type":"task","description":"Tag the current main commit and verify that GitHub Actions publishes the Meads binary archives and checksums.","meta":{"created":"2026-12-16T10:41:36Z"}}
+{"id":113,"title":"Release v0.43.0","status":"inprogress","priority":"P2","type":"task","description":"Tag the current main commit and verify that GitHub Actions publishes the Meads binary archives and checksums.","meta":{"created":"2026-12-16T10:41:36Z","updated":"2026-12-16T10:41:49Z"}}
