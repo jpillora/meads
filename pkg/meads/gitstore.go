@@ -96,15 +96,19 @@ func (g *GitStore) loadAllUnchecked() ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	return sortedTasks(tasks), nil
+}
+
+func sortedTasks(tasks map[int]Task) []Task {
 	if len(tasks) == 0 {
-		return nil, nil
+		return nil
 	}
 	out := make([]Task, 0, len(tasks))
 	for _, t := range tasks {
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out
 }
 
 // Get returns active (non-deleted) tasks. If ids is non-empty only the

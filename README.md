@@ -196,7 +196,8 @@ mode.
 
 ```bash
 md convert TASKS.md --to-git      # file → git mode; refuses if git mode already has tasks
-md convert TASKS.md --from-git    # git mode → file; refuses if the file already exists
+md convert TASKS.md --from-git    # git mode → file; removes Meads refs locally and on origin
+md convert TASKS.md --from-git --keep-git-refs  # export local tasks and keep Git mode
 ```
 
 Both directions preserve task ids exactly, including soft-deleted
@@ -206,6 +207,19 @@ gets silently reassigned. `--to-git` also uninstalls the `md auto-save` and
 `md auto-delete` hooks, which have no job left once there is no tasks file to
 stage or prune. (`--from-git` does not reinstall them: installing a hook
 changes how every future commit behaves, so it stays opt-in.)
+
+`--from-git` fetches and integrates task refs from `origin` if configured.
+It verifies that the file round-trips the current task records before deleting
+Meads refs, including the config ref and locally cached remote refs. It also
+removes the Meads fetch refspec. If ref cleanup fails after export, retrying
+can reuse a file with identical task records. A file containing different tasks
+is left untouched. Use CSV if the Markdown format cannot represent a task
+exactly.
+
+The file contains the latest version of each task, including tombstones.
+Use `--keep-git-refs` to retain earlier task revisions and shared Git-mode
+settings. When switching a shared repository to file mode, coordinate the
+move with other clones. Their local refs can be pushed back to `origin`.
 
 Run either `md init` or `md convert --to-git`, not both — `--to-git` needs no
 prior init, and adds the fetch refspec itself, so a migrated repo can share

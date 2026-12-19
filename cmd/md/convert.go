@@ -10,13 +10,17 @@ import (
 )
 
 type convertCmd struct {
-	globals *globals
-	File    string `opts:"mode=arg" help:"tasks file to convert (TASKS.md or TASKS.csv); with --to-git/--from-git, the file-mode side of the migration"`
-	ToGit   bool   `opts:"mode=flag,name=to-git" help:"Migrate File into git mode (refs/meads/tasks/*) in the current repo, preserving ids and soft-deleted tasks. No prior 'md init --git' needed: this completes the setup (config ref, fetch refspec) itself"`
-	FromGit bool   `opts:"mode=flag,name=from-git" help:"Migrate git mode (refs/meads/tasks/*) in the current repo into File, preserving ids and soft-deleted tasks"`
+	globals     *globals
+	File        string `opts:"mode=arg" help:"tasks file to convert (TASKS.md or TASKS.csv); with --to-git/--from-git, the file-mode side of the migration"`
+	ToGit       bool   `opts:"mode=flag,name=to-git" help:"Migrate File into git mode (refs/meads/tasks/*) in the current repo, preserving ids and soft-deleted tasks. No prior 'md init --git' needed: this completes the setup (config ref, fetch refspec) itself"`
+	FromGit     bool   `opts:"mode=flag,name=from-git" help:"Move Git-mode tasks into File and remove Meads refs locally and on origin"`
+	KeepGitRefs bool   `opts:"mode=flag,name=keep-git-refs" help:"With --from-git, export local tasks and keep their Git refs and history"`
 }
 
 func (c *convertCmd) Run() error {
+	if c.KeepGitRefs && !c.FromGit {
+		return fmt.Errorf("--keep-git-refs requires --from-git")
+	}
 	if c.ToGit && c.FromGit {
 		return fmt.Errorf("cannot use both --to-git and --from-git")
 	}
@@ -202,32 +206,24 @@ func (c *convertCmd) removeFileModeHooks() {
 	}
 }
 
-// runFromGit migrates git mode (refs/meads/tasks/*) in the current repo -
-// every task, including soft-deleted ones (GitStore.LoadAll) - into File,
-// preserving ids exactly via Store.ImportAll. Refuses to run if File already
-// exists, so a migration never silently merges into (or clobbers) existing
-// file content.
-//
-// Git-sourced tasks arrive with an empty Meta for every field-backed key
-// (Task.MarshalJSON excludes them all, and Task has no UnmarshalJSON to put
-// them back), which used to need a syncMetaFromFields pre-pass here so the
-// markdown formatter would not drop status/priority/type/depends-on/
-// close-reason on the way out. FormatTask now reads those from the dedicated
-// fields itself - as FormatCSV always did - so the pre-pass is gone (TASKS
-// #92); there is nothing left for this to fix up.
 func (c *convertCmd) runFromGit() error {
 	if !c.globals.inGitRepo() {
 		return fmt.Errorf("--from-git requires a git repository")
 	}
 	gs := c.globals.gitStore()
-	tasks, err := gs.LoadAll()
+	dst := meads.NewFileStore(c.File)
+	if c.KeepGitRefs {
+		count, err := gs.ExportTasksFile(dst)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("exported %d tasks to %s (kept Git refs)\n", count, c.File)
+		return nil
+	}
+	count, err := gs.MoveTasksToFile(dst)
 	if err != nil {
 		return err
 	}
-	dst := meads.NewFileStore(c.File)
-	if err := dst.ImportAll(tasks); err != nil {
-		return err
-	}
-	fmt.Printf("converted %d tasks: %s* → %s\n", len(tasks), meads.TasksRefPrefix, c.File)
+	fmt.Printf("moved %d tasks to %s and removed Meads Git refs\n", count, c.File)
 	return nil
 }

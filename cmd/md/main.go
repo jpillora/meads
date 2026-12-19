@@ -78,6 +78,7 @@ type globals struct {
 	// command's main read/write, once more for warnCycles) would just be a
 	// redundant plumbing spawn for the same answer.
 	TaskStoreCache meads.Tasks `opts:"-"`
+	QueuedSync     bool        `opts:"-"`
 }
 
 // gitModeResolved reports whether this invocation has ALREADY resolved to

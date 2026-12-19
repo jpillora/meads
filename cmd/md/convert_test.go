@@ -392,7 +392,7 @@ func TestConvert_GitToFile_AgentIDFilesInScope_ArePreserved(t *testing.T) {
 
 	// Markdown destination.
 	mdFile := filepath.Join(h.dir, "claimed.md")
-	if err := (&convertCmd{globals: h.globals, File: mdFile, FromGit: true}).Run(); err != nil {
+	if err := (&convertCmd{globals: h.globals, File: mdFile, FromGit: true, KeepGitRefs: true}).Run(); err != nil {
 		t.Fatalf("convert --from-git (md): %v", err)
 	}
 	assertAgentFieldsPreserved(t, meads.NewFileStore(mdFile), created.ID, "agent-7", filesInScope)
@@ -403,6 +403,107 @@ func TestConvert_GitToFile_AgentIDFilesInScope_ArePreserved(t *testing.T) {
 		t.Fatalf("convert --from-git (csv): %v", err)
 	}
 	assertAgentFieldsPreserved(t, meads.NewFileStore(csvFile), created.ID, "agent-7", filesInScope)
+}
+
+func TestConvert_GitToFile_RemovesLocalAndOriginRefs(t *testing.T) {
+	h := gitModeHarness(t)
+	origin := h.git("remote", "get-url", "origin")
+	h.git("config", "--add", "remote.origin.fetch", meads.FetchRefspec)
+	remote := meads.NewGitStore(&meads.ExecGit{Dir: origin})
+	first, err := remote.Create(meads.Task{Title: "Only on origin", Status: "open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.SoftDelete(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	local := h.globals.gitStore()
+	if _, err := local.Create(meads.Task{Title: "Unpushed task", Status: "open"}); err != nil {
+		t.Fatal(err)
+	}
+	h.git("symbolic-ref", meads.RefNamespace+"alias", "refs/heads/main")
+	h.git("pack-refs", "--all")
+	localHead := h.git("rev-parse", "HEAD")
+	originHead := runGit(t, origin, "rev-parse", "HEAD")
+	file := filepath.Join(h.dir, "TASKS.md")
+	if err := (&convertCmd{globals: h.globals, File: file, FromGit: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	all, err := meads.NewFileStore(file).GetAll()
+	if err != nil || len(all) != 2 || all[0].Title != first.Title || !all[0].Deleted || all[1].Title != "Unpushed task" {
+		t.Fatalf("migrated tasks = %+v, %v", all, err)
+	}
+	if refs := h.git("for-each-ref", "--format=%(refname)", meads.RefNamespace, meads.RemoteRefNamespace); refs != "" {
+		t.Fatalf("local Meads refs remain: %s", refs)
+	}
+	if refs := h.git("ls-remote", "origin", meads.RefNamespace+"*"); refs != "" {
+		t.Fatalf("origin Meads refs remain: %s", refs)
+	}
+	if refspec := h.git("config", "--get-all", "remote.origin.fetch"); refspec != "+refs/heads/*:refs/remotes/origin/*" {
+		t.Fatalf("unexpected origin fetch refspec: %q", refspec)
+	}
+	if h.git("rev-parse", "HEAD") != localHead || runGit(t, origin, "rev-parse", "HEAD") != originHead {
+		t.Fatal("conversion changed branch history")
+	}
+	queued := &globals{Dir: h.dir, TasksFile: "TASKS.md", GitMode: true, QueuedSync: true}
+	if report, err := runSync(t.Context(), queued); report != nil || err != nil {
+		t.Fatalf("queued sync after conversion: %v, %v", report, err)
+	}
+	if backend := (&globals{Dir: h.dir, TasksFile: "TASKS.md"}).mode(); backend != modeFile {
+		t.Fatalf("backend after conversion = %v, want file mode", backend)
+	}
+}
+
+func TestConvert_GitToFile_LossyMarkdownLeavesRefs(t *testing.T) {
+	h := gitModeHarness(t)
+	h.git("remote", "remove", "origin")
+	task := meads.Task{ID: 7, Title: "Heading levels", Description: "Intro\n\n### Level three\n\nBody"}
+	if err := h.globals.gitStore().ImportTask(task); err != nil {
+		t.Fatal(err)
+	}
+	mdFile := filepath.Join(h.dir, "TASKS.md")
+	if err := (&convertCmd{globals: h.globals, File: mdFile, FromGit: true}).Run(); err == nil || !strings.Contains(err.Error(), "cannot represent") {
+		t.Fatalf("lossy Markdown conversion = %v", err)
+	}
+	if _, err := os.Stat(mdFile); !os.IsNotExist(err) {
+		t.Fatalf("lossy Markdown conversion wrote a file: %v", err)
+	}
+	csvFile := filepath.Join(h.dir, "TASKS.csv")
+	if err := (&convertCmd{globals: h.globals, File: csvFile, FromGit: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := meads.NewFileStore(csvFile).GetAll()
+	if err != nil || len(got) != 1 || got[0].ID != task.ID || got[0].Description != task.Description {
+		t.Fatalf("CSV conversion = %+v, %v", got, err)
+	}
+}
+
+func TestConvert_GitToFile_CanRetryAfterOriginRejectsDeletion(t *testing.T) {
+	h := gitModeHarness(t)
+	origin := h.git("remote", "get-url", "origin")
+	if _, err := h.globals.gitStore().Create(meads.Task{Title: "Saved task"}); err != nil {
+		t.Fatal(err)
+	}
+	h.git("push", "origin", meads.RefNamespace+"*:"+meads.RefNamespace+"*")
+	runGit(t, origin, "config", "receive.advertiseAtomic", "false")
+	file := filepath.Join(h.dir, "TASKS.md")
+	convert := &convertCmd{globals: h.globals, File: file, FromGit: true}
+	if err := convert.Run(); err == nil || !strings.Contains(err.Error(), "Git ref cleanup failed") {
+		t.Fatalf("conversion with a rejecting remote = %v", err)
+	}
+	if tasks, err := meads.NewFileStore(file).GetAll(); err != nil || len(tasks) != 1 {
+		t.Fatalf("task file after rejected deletion = %v, %v", tasks, err)
+	}
+	if refs := h.git("for-each-ref", meads.TasksRefPrefix); refs == "" {
+		t.Fatal("local task refs were deleted despite remote rejection")
+	}
+	runGit(t, origin, "config", "receive.advertiseAtomic", "true")
+	if err := convert.Run(); err != nil {
+		t.Fatalf("retry with identical file: %v", err)
+	}
+	if refs := h.git("ls-remote", "origin", meads.RefNamespace+"*"); refs != "" {
+		t.Fatalf("origin Meads refs remain: %s", refs)
+	}
 }
 
 func assertAgentFieldsPreserved(t *testing.T, dst *meads.Store, id int, wantAgent string, wantFiles []string) {

@@ -219,6 +219,7 @@ func (r *RefStore) AtomicUpdate(updates []RefUpdate) error {
 	b.WriteString("start\n")
 	for _, u := range updates {
 		if u.Next == ZeroOID {
+			b.WriteString("option no-deref\n")
 			fmt.Fprintf(&b, "delete %s %s\n", u.Name, u.Prev)
 		} else {
 			fmt.Fprintf(&b, "update %s %s %s\n", u.Name, u.Next, u.Prev)

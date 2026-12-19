@@ -80,6 +80,10 @@ func (g *GitStore) loadAllWithOIDs(prefix string) (map[int]Task, map[int]OID, er
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing task refs: %w", err)
 	}
+	return g.loadTasksAtRefs(prefix, configRef, refs)
+}
+
+func (g *GitStore) loadTasksAtRefs(prefix, configRef string, refs map[string]OID) (map[int]Task, map[int]OID, error) {
 	oids := make(map[int]OID, len(refs))
 	for name, oid := range refs {
 		if id, ok := taskIDFromRef(prefix, name); ok {

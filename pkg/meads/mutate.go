@@ -1,12 +1,13 @@
 package meads
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/go-git/go-billy/v5/util"
 )
 
 func validateTitle(title string) error {
@@ -585,17 +586,39 @@ func (s *Store) Update(id int, fn func(*Task)) error {
 // pruneTombstones. nextID also scans every row regardless of Deleted, so
 // future ID allocation is already correct even before that first prune.
 func (s *Store) ImportAll(tasks []Task) error {
-	if _, err := s.fs.Stat(s.file); err == nil {
-		return fmt.Errorf("%s already exists", s.file)
-	}
+	return s.writeImport(s.formatImport(tasks))
+}
+
+func (s *Store) formatImport(tasks []Task) string {
 	f := File{Tasks: tasks}
 	if s.fmt.HasPreamble() {
 		now := time.Now().UTC().Format(time.RFC3339)
 		ensureProjectMeta(&f, now)
 		f.Meta["updated"] = now
 	}
-	if err := util.WriteFile(s.fs, s.file, []byte(s.fmt.Format(f)), 0644); err != nil {
-		return fmt.Errorf("writing %s: %w", s.file, err)
+	if _, ok := s.fmt.(markdownFormat); ok {
+		return formatFile(f, true)
+	}
+	return s.fmt.Format(f)
+}
+
+func (s *Store) writeImport(content string) error {
+	f, err := s.fs.OpenFile(s.file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if os.IsExist(err) {
+		return fmt.Errorf("%s already exists: %w", s.file, err)
+	}
+	if err != nil {
+		return fmt.Errorf("creating %s: %w", s.file, err)
+	}
+	n, writeErr := f.Write([]byte(content))
+	if writeErr == nil && n != len(content) {
+		writeErr = io.ErrShortWrite
+	}
+	if syncer, ok := f.(interface{ Sync() error }); ok && writeErr == nil {
+		writeErr = syncer.Sync()
+	}
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return fmt.Errorf("writing %s: %w", s.file, errors.Join(err, s.fs.Remove(s.file)))
 	}
 	return nil
 }

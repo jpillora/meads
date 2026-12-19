@@ -50,6 +50,23 @@ var syncFunc = runSync
 var enqueueSyncFunc = enqueueBackgroundSync
 
 func runSync(ctx context.Context, g *globals) (*meads.SyncReport, error) {
+	unlock, err := g.gitStore().LockRefSync()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if g.QueuedSync || !g.GitMode {
+		refs, err := meads.NewRefStore(g.git()).ListRefs(meads.RefNamespace)
+		if err != nil {
+			return nil, err
+		}
+		if len(refs) == 0 {
+			if g.QueuedSync {
+				return nil, nil
+			}
+			return nil, errors.New("sync is only available in git mode")
+		}
+	}
 	tasks, err := g.tasks()
 	if err != nil {
 		return nil, err

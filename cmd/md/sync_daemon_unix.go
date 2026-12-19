@@ -391,6 +391,7 @@ func runQueuedSync(req syncRequest) {
 		Dir:           req.RepoDir,
 		TasksFile:     "TASKS.md",
 		GitMode:       true,
+		QueuedSync:    true,
 		Verbose:       req.Verbose,
 		VerboseOutput: os.Stderr,
 	}
@@ -404,6 +405,9 @@ func runQueuedSync(req syncRequest) {
 	renderSyncReport(report)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "meads sync worker: %s failed after %s: %v\n", req.RepoDir, time.Since(started).Round(time.Millisecond), err)
+		return
+	}
+	if report == nil {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "meads sync worker: %s synced in %s\n", req.RepoDir, time.Since(started).Round(time.Millisecond))
