@@ -1,0 +1,1 @@
+{"id":117,"title":"Skip sync for matching Git task snapshots","status":"open","priority":"P2","type":"feature","description":"Keep atomic last-update markers and skip push and reconciliation once freshly fetched ref tips match the local snapshot.","meta":{"created":"2026-12-19T05:11:03Z"}}
