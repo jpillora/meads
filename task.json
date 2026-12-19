@@ -1,0 +1,1 @@
+{"id":115,"title":"Propagate Git-to-file wipes to other clones","status":"open","priority":"P2","type":"feature","description":"Publish a timestamped wipe marker with the Git-to-file migration and apply it during sync before stale refs can be pushed.","meta":{"created":"2026-12-19T04:34:01Z"}}
