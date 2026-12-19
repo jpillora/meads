@@ -1,0 +1,1 @@
+{"id":116,"title":"Measure generic snapshot marker overhead","status":"open","priority":"P2","type":"task","description":"Benchmark atomic snapshot markers against current local writes and sync in disposable Git repositories.","meta":{"created":"2026-12-19T04:47:04Z"}}
