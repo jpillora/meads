@@ -2,7 +2,6 @@ package meads
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -52,7 +51,7 @@ func (g *GitStore) MoveTasksToFile(dst *Store) (int, error) {
 	}
 	hasOrigin := slices.Contains(strings.Fields(remotes), "origin")
 	if hasOrigin {
-		if err := g.git.Run("fetch", "--prune", "--no-prune-tags", "--no-tags", "--refmap=", "origin", FetchRefspec); err != nil {
+		if err := g.git.Run("fetch", "--prune", "--no-prune-tags", "--no-tags", "--refmap=", "origin", FetchRefspec, wipeFetchRefspec); err != nil {
 			return 0, fmt.Errorf("fetching Meads refs from origin: %w", err)
 		}
 	}
@@ -95,8 +94,16 @@ func (g *GitStore) removeExportedRefs(local, remote map[string]OID, marker OID, 
 	if !maps.Equal(local, current) {
 		return fmt.Errorf("local Meads refs changed during conversion")
 	}
+	wipe, err := g.writeWipe()
+	if err != nil {
+		return err
+	}
+	localWipe, err := g.refs.resolveOptionalRef(WipeRef)
+	if err != nil {
+		return err
+	}
 	if hasOrigin {
-		if err := g.deleteOriginRefs(remote); err != nil {
+		if err := g.deleteOriginRefs(remote, wipe); err != nil {
 			return err
 		}
 		if err := g.removeFetchRefspec(); err != nil {
@@ -109,7 +116,7 @@ func (g *GitStore) removeExportedRefs(local, remote map[string]OID, marker OID, 
 	if err != nil {
 		return err
 	}
-	updates := make([]RefUpdate, 0, len(local)+len(cached)+1)
+	updates := []RefUpdate{{Name: WipeRef, Prev: localWipe, Next: wipe}}
 	for name, oid := range local {
 		updates = append(updates, RefUpdate{Name: name, Prev: oid, Next: ZeroOID})
 	}
@@ -122,10 +129,8 @@ func (g *GitStore) removeExportedRefs(local, remote map[string]OID, marker OID, 
 	if marker != "" {
 		updates = append(updates, RefUpdate{Name: InitCheckRef, Prev: marker, Next: ZeroOID})
 	}
-	if len(updates) != 0 {
-		if err := g.refs.AtomicUpdate(updates); err != nil {
-			return err
-		}
+	if err := g.refs.AtomicUpdate(updates); err != nil {
+		return err
 	}
 	current, err = g.refs.ListRefs(RefNamespace)
 	if err == nil && len(current) != 0 {
@@ -134,26 +139,32 @@ func (g *GitStore) removeExportedRefs(local, remote map[string]OID, marker OID, 
 	return err
 }
 
-func (g *GitStore) deleteOriginRefs(remote map[string]OID) error {
-	if len(remote) != 0 {
-		args := []string{"push", "--atomic"}
-		var deletions []string
-		for _, cached := range slices.Sorted(maps.Keys(remote)) {
-			name := RefNamespace + strings.TrimPrefix(cached, RemoteRefNamespace)
-			args = append(args, "--force-with-lease="+name+":"+string(remote[cached]))
-			deletions = append(deletions, ":"+name)
-		}
-		args = append(append(args, "origin"), deletions...)
-		if err := g.git.Run(args...); err != nil {
-			return fmt.Errorf("deleting Meads refs on origin: %w", err)
-		}
+func (g *GitStore) deleteOriginRefs(remote map[string]OID, wipe OID) error {
+	previous, err := g.refs.resolveOptionalRef(remoteWipeRef)
+	if err != nil {
+		return err
 	}
-	remaining, err := originMeadsRefs(context.Background(), g.git)
+	expected := string(previous)
+	if previous == ZeroOID {
+		expected = ""
+	}
+	args := []string{"push", "--atomic", "--force-with-lease=" + WipeRef + ":" + expected}
+	updates := []string{string(wipe) + ":" + WipeRef}
+	for _, cached := range slices.Sorted(maps.Keys(remote)) {
+		name := RefNamespace + strings.TrimPrefix(cached, RemoteRefNamespace)
+		args = append(args, "--force-with-lease="+name+":"+string(remote[cached]))
+		updates = append(updates, ":"+name)
+	}
+	args = append(append(args, "origin"), updates...)
+	if err := g.git.Run(args...); err != nil {
+		return fmt.Errorf("publishing the Meads wipe on origin: %w", err)
+	}
+	remaining, err := g.git.Output("ls-remote", "--refs", "origin", RefNamespace+"*", WipeRef)
 	if err != nil {
 		return fmt.Errorf("verifying Meads ref removal on origin: %w", err)
 	}
-	if remaining != "" {
-		return fmt.Errorf("origin still has Meads refs after conversion")
+	if remaining != string(wipe)+"\t"+WipeRef {
+		return fmt.Errorf("origin does not match the empty Meads snapshot after conversion")
 	}
 	return nil
 }

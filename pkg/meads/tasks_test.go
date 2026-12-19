@@ -449,7 +449,7 @@ type fetchFailingGit struct {
 var errSimulatedFetch = errors.New("simulated fetch failure")
 
 func (g *fetchFailingGit) Run(args ...string) error {
-	if len(args) > 0 && args[0] == "fetch" {
+	if len(args) > 2 && args[0] == "-c" && args[2] == "fetch" {
 		return errSimulatedFetch
 	}
 	return g.Git.Run(args...)
@@ -513,6 +513,32 @@ func TestGitTasks_Sync_FailedPullStillPushes(t *testing.T) {
 	out, _ := (&ExecGit{Dir: bare}).Output("for-each-ref", "--format=%(refname)", TasksRefPrefix)
 	if !strings.Contains(out, TasksRefPrefix+"1") {
 		t.Errorf("origin task refs = %q, want the locally committed task pushed", out)
+	}
+}
+
+func TestGitTasks_Sync_FailedPullWithUnappliedWipeSkipsPush(t *testing.T) {
+	bare := t.TempDir()
+	runGit(t, bare, "init", "--bare", "-b", "main")
+	origin := NewGitStore(&ExecGit{Dir: bare})
+	wipe, err := origin.writeWipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := origin.refs.CompareAndSwap(WipeRef, wipe, ZeroOID); err != nil {
+		t.Fatal(err)
+	}
+	dir := newDetectRepo(t)
+	runGit(t, dir, "remote", "add", "origin", bare)
+	spy := &fetchFailingGit{Git: &ExecGit{Dir: dir}}
+	gs := NewGitStore(spy)
+	if _, err := gs.Create(Task{Title: "Stale local task"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewGitTasks(gs).Sync(t.Context()); !errors.Is(err, errSimulatedFetch) || !strings.Contains(err.Error(), "has not applied") {
+		t.Fatalf("sync after failed fetch = %v", err)
+	}
+	if spy.pushes() != 0 {
+		t.Fatal("sync attempted a push before applying origin's wipe")
 	}
 }
 

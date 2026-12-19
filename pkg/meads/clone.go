@@ -160,8 +160,11 @@ func adoptOriginRefs(ctx context.Context, git Git, lsRemoteOut string) (taskRefs
 			}
 		}
 	}
-	if err := runContext(ctx, git, "fetch", "origin", "+"+RefNamespace+"*:"+RefNamespace+"*"); err != nil {
+	if err := runContext(ctx, git, "fetch", "--atomic", "origin", "+"+RefNamespace+"*:"+RefNamespace+"*", wipeFetchRefspec); err != nil {
 		return 0, FetchRefspecNoOrigin, fmt.Errorf("adopting %s* from origin: %w", RefNamespace, err)
+	}
+	if err := NewGitStore(git).acknowledgeFetchedWipe(); err != nil {
+		return 0, FetchRefspecNoOrigin, err
 	}
 	outcome, err = EnsureFetchRefspec(git)
 	if err != nil {
@@ -170,15 +173,15 @@ func adoptOriginRefs(ctx context.Context, git Git, lsRemoteOut string) (taskRefs
 	return taskRefs, outcome, nil
 }
 
-// originMeadsRefs returns origin's advertised refs/meads/* as raw ls-remote
-// output ("" when origin has none). An error means the ask itself failed
+// originMeadsRefs returns origin's advertised task namespace and wipe marker.
+// An error means the ask itself failed
 // (no origin remote, offline, auth, or ctx expiring) and says nothing about
 // the refs.
 func originMeadsRefs(ctx context.Context, git Git) (string, error) {
 	if _, err := outputContext(ctx, git, "remote", "get-url", "origin"); err != nil {
 		return "", fmt.Errorf("no origin remote: %w", err)
 	}
-	return outputContext(ctx, git, "ls-remote", "origin", RefNamespace+"*")
+	return outputContext(ctx, git, "ls-remote", "--refs", "origin", RefNamespace+"*", WipeRef)
 }
 
 // writeInitCheck writes the marker ref: a blob holding the origin URL that

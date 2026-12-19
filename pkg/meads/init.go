@@ -203,12 +203,19 @@ func InitTasks(dir string, b Backend) (InitResult, error) {
 		// so there is nothing to lose).
 		ctx, cancel := context.WithTimeout(context.Background(), remoteProbeTimeout)
 		defer cancel()
-		if lsOut, err := originMeadsRefs(ctx, git); err == nil && strings.TrimSpace(lsOut) != "" {
-			tasks, outcome, err := adoptOriginRefs(ctx, git, lsOut)
-			if err != nil {
-				return InitResult{}, err
+		if lsOut, err := originMeadsRefs(ctx, git); err == nil {
+			if strings.Contains(lsOut, "\t"+RefNamespace) {
+				tasks, outcome, err := adoptOriginRefs(ctx, git, lsOut)
+				if err != nil {
+					return InitResult{}, err
+				}
+				return InitResult{Tasks: NewGitTasks(gs), FetchRefspec: outcome, AdoptedTasks: tasks}, nil
 			}
-			return InitResult{Tasks: NewGitTasks(gs), FetchRefspec: outcome, AdoptedTasks: tasks}, nil
+			if lsOut != "" {
+				if err := gs.fetchAndAcknowledgeWipe(ctx); err != nil {
+					return InitResult{}, err
+				}
+			}
 		}
 		if err := gs.SetConfig(DefaultConfig()); err != nil {
 			return InitResult{}, fmt.Errorf("writing default config: %w", err)

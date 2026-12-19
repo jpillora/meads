@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 )
 
 // IntegrateReport describes what Integrate did, as data, so callers can
 // report it (cmd/md sync prints a one-line summary per kind) without
 // the integration itself printing anything.
 type IntegrateReport struct {
+	// WipedAt is the timestamp of an origin wipe applied by this pull.
+	WipedAt time.Time
+	// FileMode means the wipe left this repository with no Git-mode refs.
+	FileMode bool
 	// Imported lists ids that existed only on remote-tracking and were
 	// adopted locally (the local ref points at the very same commit the
 	// fetch landed, so the task's whole history comes with it). This is how
@@ -37,7 +42,7 @@ type IntegrateReport struct {
 // empty reports whether nothing at all happened - used by callers to stay
 // quiet in the common no-change case.
 func (r *IntegrateReport) empty() bool {
-	return r == nil || (len(r.Imported) == 0 && len(r.FastForwarded) == 0 && !r.ConfigUpdated && len(r.Fixes) == 0)
+	return r == nil || (r.WipedAt.IsZero() && len(r.Imported) == 0 && len(r.FastForwarded) == 0 && !r.ConfigUpdated && len(r.Fixes) == 0)
 }
 
 // Pull fetches origin (landing its refs/meads/* in refs/meads-remote/* via
@@ -49,9 +54,8 @@ func (r *IntegrateReport) empty() bool {
 // exactly when the fetch failed, and integrating against stale state could
 // renumber against facts that are no longer true.
 //
-// The fetch is a plain `git fetch origin`, fetching every configured
-// refspec (ordinary branches included): it is the fetch half of what a
-// user means by "pull", and costs one round-trip either way.
+// The fetch includes all configured refspecs plus the wipe marker in one
+// atomic update, so integration sees both the task and wipe snapshots.
 func (g *GitStore) Pull() (*IntegrateReport, error) {
 	return g.PullContext(context.Background())
 }
@@ -67,13 +71,24 @@ func (g *GitStore) PullContext(ctx context.Context) (*IntegrateReport, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		return &IntegrateReport{}, nil // no origin: nothing to pull
+		fileMode, err := g.fileModeAfterWipe()
+		return &IntegrateReport{FileMode: fileMode}, err
 	}
-	if err := runContext(ctx, g.git, "fetch", "origin"); err != nil {
+	if err := runContext(ctx, g.git, "-c", "remote.origin.fetch="+wipeFetchRefspec, "fetch", "--atomic", "origin"); err != nil {
 		return nil, fmt.Errorf("fetching origin: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	when, err := g.applyFetchedWipe()
+	if err != nil {
+		return nil, fmt.Errorf("applying origin's Meads wipe: %w", err)
+	}
+	if !when.IsZero() {
+		return &IntegrateReport{WipedAt: when, FileMode: true}, nil
+	}
+	if fileMode, err := g.fileModeAfterWipe(); err != nil || fileMode {
+		return &IntegrateReport{FileMode: fileMode}, err
 	}
 	return g.Integrate()
 }

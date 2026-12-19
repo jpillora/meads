@@ -26,6 +26,9 @@ type blockingRemoteGit struct {
 }
 
 func (b *blockingRemoteGit) hang(ctx context.Context, args []string) bool {
+	if len(args) > 2 && args[0] == "-c" {
+		args = args[2:]
+	}
 	if len(args) == 0 || args[0] != b.blockOn {
 		return false
 	}

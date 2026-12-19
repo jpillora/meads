@@ -218,8 +218,12 @@ exactly.
 
 The file contains the latest version of each task, including tombstones.
 Use `--keep-git-refs` to retain earlier task revisions and shared Git-mode
-settings. When switching a shared repository to file mode, coordinate the
-move with other clones. Their local refs can be pushed back to `origin`.
+settings. A move publishes `refs/meads-wipes/latest` in the same operation
+that deletes the refs on `origin`. Its contents are a UTC timestamp and the
+SHA-256 digest of the empty ref set. It persists if Git mode is later enabled
+again. Updated clones apply an unseen wipe during `md sync`, clearing their
+local and cached Meads refs, including unpushed tasks. Coordinate the move
+with users running older clients or pushing Meads refs directly.
 
 Run either `md init` or `md convert --to-git`, not both — `--to-git` needs no
 prior init, and adds the fetch refspec itself, so a migrated repo can share

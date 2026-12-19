@@ -120,6 +120,9 @@ func runForegroundSync(g *globals) error {
 	if err != nil {
 		return err
 	}
+	if report != nil && report.Integrate != nil && report.Integrate.FileMode {
+		return nil
+	}
 	fmt.Printf("synced %s* with origin\n", meads.RefNamespace)
 	return nil
 }
@@ -230,6 +233,9 @@ func integrateMessage(r *meads.IntegrateReport) string {
 		return ""
 	}
 	var b strings.Builder
+	if !r.WipedAt.IsZero() {
+		fmt.Fprintf(&b, "meads: applied origin's wipe from %s\n", r.WipedAt.Format(time.RFC3339Nano))
+	}
 	if len(r.Imported) > 0 {
 		fmt.Fprintf(&b, "meads: pulled %d new task(s) from origin (ids %s)\n", len(r.Imported), joinInts(r.Imported))
 	}

@@ -389,24 +389,13 @@ func (t GitTasks) Sync(ctx context.Context) (*SyncReport, error) {
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
-	if _, err := t.gs.EnsureGitRefProtocolVersion(); err != nil {
-		return report, err
-	}
 	integrated, pullErr := t.gs.PullContext(ctx)
 	if integrated != nil {
 		report.Integrate = integrated
 	}
-	// A failed pull does NOT skip the push. Publishing work this clone
-	// already committed is useful on its own, and the fetch is the half
-	// most likely to fail for a reason the push does not share; the worst
-	// case is a rejection, which is now reported and reconciled by the
-	// next sync rather than being a dead end. What a failed pull DOES skip
-	// is the integration, inside PullContext: reconciling against
-	// remote-tracking refs that a failed fetch just left stale could
-	// renumber against facts that are no longer true.
-	//
-	// An expired context is the one exception - there is no point starting
-	// a second network command against a deadline that has already passed.
+	if report.Integrate.FileMode {
+		return report, nil
+	}
 	if err := ctx.Err(); err != nil {
 		return report, errors.Join(pullErr, err)
 	}
@@ -415,6 +404,11 @@ func (t GitTasks) Sync(ctx context.Context) (*SyncReport, error) {
 	// the repository has explicitly moved beyond.
 	if errors.Is(pullErr, ErrGitRefProtocolUpgradeRequired) {
 		return report, pullErr
+	}
+	if pullErr != nil {
+		if err := t.gs.mayPushAfterPullFailure(ctx); err != nil {
+			return report, errors.Join(pullErr, err)
+		}
 	}
 	// Integration may have adopted an older/missing config marker. Re-stamp
 	// the local protocol immediately before advertising any refs.

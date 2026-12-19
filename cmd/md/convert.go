@@ -129,6 +129,11 @@ func (c *convertCmd) runToGit() error {
 	}
 
 	gs := c.globals.gitStore()
+	if len(tasks) > 0 {
+		if err := gs.PrepareWipeForImport(); err != nil {
+			return fmt.Errorf("reading origin's Meads wipe before import: %w", err)
+		}
+	}
 	for _, t := range tasks {
 		if err := gs.ImportTask(t); err != nil {
 			return fmt.Errorf("importing task %d: %w", t.ID, err)

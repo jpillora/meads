@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpillora/meads/pkg/meads"
 )
@@ -478,6 +479,83 @@ func TestConvert_GitToFile_LossyMarkdownLeavesRefs(t *testing.T) {
 	}
 }
 
+func TestConvert_GitToFile_PropagatesWipeToStaleClone(t *testing.T) {
+	moving, stale, origin := setupSyncClones(t)
+	late := filepath.Join(t.TempDir(), "late")
+	runGit(t, "", "clone", origin, late)
+	lateTasks, err := meads.InitTasks(late, meads.BackendGit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, stale.Dir, "fetch", "origin")
+	if _, err := stale.gitStore().Create(meads.Task{Title: "Stale clone's unpushed task"}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(moving.Dir, "TASKS.md")
+	if err := (&convertCmd{globals: moving, File: file, FromGit: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	marker := runGit(t, origin, "rev-parse", meads.WipeRef)
+	if got := runGit(t, moving.Dir, "rev-parse", meads.WipeRef); got != marker {
+		t.Fatalf("moving clone marker = %s, origin = %s", got, marker)
+	}
+	fields := strings.Fields(runGit(t, origin, "cat-file", "blob", marker))
+	if len(fields) != 2 || fields[1] != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatalf("invalid empty snapshot marker: %q", fields)
+	}
+	when, err := time.Parse(time.RFC3339Nano, fields[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := runSync(t.Context(), stale)
+	if err != nil || report == nil || !report.Integrate.WipedAt.Equal(when) || report.PushOutput != "" {
+		t.Fatalf("sync of stale clone = %+v, %v", report, err)
+	}
+	if got := runGit(t, stale.Dir, "rev-parse", meads.WipeRef); got != marker {
+		t.Fatalf("stale clone marker = %s, origin = %s", got, marker)
+	}
+	if refs := runGit(t, stale.Dir, "for-each-ref", meads.RefNamespace, meads.RemoteRefNamespace); refs != "" {
+		t.Fatalf("stale clone retained task or cached refs: %s", refs)
+	}
+	if report, err := runSync(t.Context(), stale); err != nil || report == nil || !report.Integrate.FileMode || report.PushOutput != "" {
+		t.Fatalf("repeat sync = %+v, %v", report, err)
+	}
+	if refs := runGit(t, origin, "for-each-ref", meads.RefNamespace); refs != "" {
+		t.Fatalf("origin task refs reappeared: %s", refs)
+	}
+
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	runGit(t, "", "clone", origin, fresh)
+	res, err := meads.InitTasks(fresh, meads.BackendGit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.Tasks.Add(meads.Task{Title: "Created after the wipe"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.Tasks.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	originTasks, err := meads.NewGitStore(&meads.ExecGit{Dir: origin}).LoadAll()
+	if err != nil || len(originTasks) != 1 || originTasks[0].Title != "Created after the wipe" {
+		t.Fatalf("origin tasks after reinitialization = %+v, %v", originTasks, err)
+	}
+	if got := runGit(t, origin, "rev-parse", meads.WipeRef); got != marker {
+		t.Fatalf("reinitialization lost origin's wipe marker: %s", got)
+	}
+	if report, err := lateTasks.Tasks.Sync(t.Context()); err != nil || report == nil || !report.Integrate.WipedAt.Equal(when) {
+		t.Fatalf("sync after Git mode resumed = %+v, %v", report, err)
+	}
+	adopted, err := meads.OpenTasks(late)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := adopted.Get(nil)
+	if err != nil || len(got) != 1 || got[0].Title != "Created after the wipe" {
+		t.Fatalf("late clone tasks after adoption = %+v, %v", got, err)
+	}
+}
+
 func TestConvert_GitToFile_CanRetryAfterOriginRejectsDeletion(t *testing.T) {
 	h := gitModeHarness(t)
 	origin := h.git("remote", "get-url", "origin")
@@ -496,6 +574,9 @@ func TestConvert_GitToFile_CanRetryAfterOriginRejectsDeletion(t *testing.T) {
 	}
 	if refs := h.git("for-each-ref", meads.TasksRefPrefix); refs == "" {
 		t.Fatal("local task refs were deleted despite remote rejection")
+	}
+	if marker := h.git("ls-remote", "origin", meads.WipeRef); marker != "" {
+		t.Fatalf("origin published a marker despite rejecting deletion: %s", marker)
 	}
 	runGit(t, origin, "config", "receive.advertiseAtomic", "true")
 	if err := convert.Run(); err != nil {
