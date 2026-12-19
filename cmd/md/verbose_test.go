@@ -85,10 +85,10 @@ func TestVerboseGitShowsFetchAndPushTimings(t *testing.T) {
 		"queue background sync...",
 		"queue background sync done in ",
 		"sync task refs with origin...",
-		" fetch --atomic origin...",
-		" fetch --atomic origin done in ",
-		"git push --porcelain origin refs/meads/*:refs/meads/*...",
-		"git push --porcelain origin refs/meads/*:refs/meads/* done in ",
+		" fetch --atomic --porcelain --verbose origin...",
+		" fetch --atomic --porcelain --verbose origin done in ",
+		"git push --porcelain --atomic --force-with-lease=refs/meads-state/latest: origin ",
+		":refs/meads-state/latest done in ",
 		"sync task refs with origin done in ",
 	} {
 		if !strings.Contains(out, want) {

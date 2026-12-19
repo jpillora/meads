@@ -412,6 +412,7 @@ func TestGitStore_Create_ConcurrentRaceDistinctIDs(t *testing.T) {
 		if len(got) != 2 {
 			t.Fatalf("iter %d: Get([%d,%d]) = %+v, want both tasks present", iter, a.ID, b.ID, got)
 		}
+		assertCurrentSnapshot(t, gs.refs)
 	}
 }
 

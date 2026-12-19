@@ -2,7 +2,6 @@ package meads
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,10 +18,10 @@ const (
 	wipeFetchRefspec = "+refs/meads-wipes/*:refs/meads-remote-wipes/*"
 )
 
-var emptyRefHash = fmt.Sprintf("%x", sha256.Sum256(nil))
+var emptyRefHash = snapshotHash(nil)
 
 func (g *GitStore) writeWipe() (OID, error) {
-	return g.refs.WriteBlob([]byte(time.Now().UTC().Format(time.RFC3339Nano) + " " + emptyRefHash + "\n"))
+	return g.refs.writeSnapshot(emptyRefHash)
 }
 
 func (g *GitStore) readWipe(oid OID) (time.Time, error) {
@@ -136,24 +135,4 @@ func (g *GitStore) fetchAndAcknowledgeWipe(ctx context.Context) error {
 		return err
 	}
 	return g.acknowledgeFetchedWipe()
-}
-
-// mayPushAfterPullFailure checks the marker directly when the fetch failed.
-// A read failure or an unapplied wipe must block the fallback push.
-func (g *GitStore) mayPushAfterPullFailure(ctx context.Context) error {
-	remote, err := outputContext(ctx, g.git, "ls-remote", "--refs", "origin", WipeRef)
-	if err != nil {
-		return fmt.Errorf("verifying the wipe marker before pushing %s*: %w", RefNamespace, err)
-	}
-	if remote == "" {
-		return nil
-	}
-	local, err := g.refs.resolveOptionalRef(WipeRef)
-	if err != nil {
-		return err
-	}
-	if remote != string(local)+"\t"+WipeRef {
-		return fmt.Errorf("origin has a Meads wipe that this clone has not applied")
-	}
-	return nil
 }

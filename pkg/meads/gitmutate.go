@@ -305,11 +305,8 @@ func (g *GitStore) casUpdate(id int, action string, decide func(current Task) (n
 
 // Create allocates the next id, writes the task, and returns it with ID set.
 //
-// The create-only CAS against ZeroOID (CommitFile, via RefStore.
-// CompareAndSwap) is itself the uniqueness guarantee: if two agents compute
-// the same id, exactly one wins and the loser recomputes NextID and
-// retries. Deliberately no shared counter ref and no atomic multi-ref batch
-// - either would force every create to queue behind one contention point.
+// The create-only CAS against ZeroOID guarantees uniqueness. If two agents
+// compute the same id, the loser recomputes NextID and retries.
 func (g *GitStore) Create(t Task) (Task, error) {
 	if _, err := g.EnsureGitRefProtocolVersion(); err != nil {
 		return Task{}, err
@@ -378,16 +375,32 @@ func (g *GitStore) Create(t Task) (Task, error) {
 // the batch as a whole once every task has been imported, e.g. via
 // FindCycles.
 func (g *GitStore) ImportTask(t Task) error {
+	return g.ImportTasks([]Task{t})
+}
+
+// ImportTasks preserves the supplied IDs and commits a batch with one snapshot.
+func (g *GitStore) ImportTasks(tasks []Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
 	if _, err := g.EnsureGitRefProtocolVersion(); err != nil {
 		return err
 	}
-	if t.ID <= 0 {
-		return fmt.Errorf("import task: id must be positive (got %d)", t.ID)
+	updates := make([]RefUpdate, 0, len(tasks))
+	for _, t := range tasks {
+		if t.ID <= 0 {
+			return fmt.Errorf("import task: id must be positive (got %d)", t.ID)
+		}
+		if err := validateTitle(t.Title); err != nil {
+			return fmt.Errorf("importing task %d: %w", t.ID, err)
+		}
+		oid, err := g.buildTaskVersion(t.ID, t, ZeroOID, fmt.Sprintf("import task %d", t.ID))
+		if err != nil {
+			return fmt.Errorf("importing task %d: %w", t.ID, err)
+		}
+		updates = append(updates, RefUpdate{Name: g.TaskRef(t.ID), Prev: ZeroOID, Next: oid})
 	}
-	if err := validateTitle(t.Title); err != nil {
-		return err
-	}
-	return g.commitTaskCAS(t.ID, t, ZeroOID, fmt.Sprintf("import task %d", t.ID))
+	return g.refs.AtomicUpdate(updates)
 }
 
 // Update applies mutate to the current version of task id and commits the

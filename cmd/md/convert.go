@@ -63,7 +63,7 @@ func (c *convertCmd) runFileToFile() error {
 
 // runToGit migrates File - every task it currently holds, including
 // soft-deleted (tombstone) rows - into git mode (refs/meads/tasks/*) in the
-// current repo, preserving ids exactly via GitStore.ImportTask rather than
+// current repo, preserving ids exactly via GitStore.ImportTasks rather than
 // reassigning them. Refuses to run if git mode already has any tasks, so a
 // migration never silently interleaves with (or clobbers) existing refs.
 //
@@ -134,10 +134,8 @@ func (c *convertCmd) runToGit() error {
 			return fmt.Errorf("reading origin's Meads wipe before import: %w", err)
 		}
 	}
-	for _, t := range tasks {
-		if err := gs.ImportTask(t); err != nil {
-			return fmt.Errorf("importing task %d: %w", t.ID, err)
-		}
+	if err := gs.ImportTasks(tasks); err != nil {
+		return err
 	}
 	fmt.Printf("converted %d tasks (%d recovered from git history): %s → %s*\n", len(tasks), len(recoveredIDs), c.File, meads.TasksRefPrefix)
 	// From this point the ref import itself has succeeded. Queue it on every

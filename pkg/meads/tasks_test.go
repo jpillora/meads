@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -449,14 +450,14 @@ type fetchFailingGit struct {
 var errSimulatedFetch = errors.New("simulated fetch failure")
 
 func (g *fetchFailingGit) Run(args ...string) error {
-	if len(args) > 2 && args[0] == "-c" && args[2] == "fetch" {
+	if slices.Contains(args, "fetch") {
 		return errSimulatedFetch
 	}
 	return g.Git.Run(args...)
 }
 
 func (g *fetchFailingGit) Output(args ...string) (string, error) {
-	if len(args) > 0 && args[0] == "fetch" {
+	if slices.Contains(args, "fetch") {
 		return "", errSimulatedFetch
 	}
 	if len(args) > 0 && args[0] == "push" {

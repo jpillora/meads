@@ -256,6 +256,17 @@ reports pull/re-home details, and exits non-zero on failure. Library consumers
 likewise call `Tasks.Sync(ctx)` explicitly—library mutations never start a
 process or touch the network on their own.
 
+Git-mode writes update `refs/meads-state/latest` alongside the changed refs.
+The marker records a UTC timestamp and SHA-256 of the sorted ref names and
+object IDs under `refs/meads/`, including the config and soft-deleted tasks.
+Sync verifies the tips reported by the fetch and skips reconciliation and
+pushing when the snapshots match. A stale marker from an older client or
+direct Git push is repaired during sync. Origin updates use an atomic push
+with a lease on the marker, so a sync that fetched before a wipe cannot
+republish the prior snapshot after the wipe lands. The origin must support
+atomic pushes. Older Git versions without porcelain fetch output still
+reconcile and sync through the full path.
+
 The worker PID defaults to `~/.local/run/meads-sync.pid`; its durable requests
 live under the adjacent `.pid.d` directory and its output defaults to
 `~/.local/run/meads-sync.log`. These environment variables customize it:

@@ -62,7 +62,8 @@ type RefUpdate struct {
 // RefStore stores data directly in git objects and refs via plumbing
 // commands. It never touches the working tree or the index.
 type RefStore struct {
-	git Git
+	git            Git
+	trackSnapshots bool
 }
 
 // NewRefStore creates a RefStore backed by git.
@@ -146,9 +147,13 @@ func (r *RefStore) ResolveRef(name string) (OID, error) {
 
 // ListRefs returns every ref under prefix as a map of full refname to OID.
 func (r *RefStore) ListRefs(prefix string) (map[string]OID, error) {
-	out, err := r.git.Output("for-each-ref", "--format=%(refname) %(objectname)", prefix)
+	return r.listRefs(prefix)
+}
+
+func (r *RefStore) listRefs(prefixes ...string) (map[string]OID, error) {
+	out, err := r.git.Output(append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, prefixes...)...)
 	if err != nil {
-		return nil, fmt.Errorf("for-each-ref %s: %w", prefix, err)
+		return nil, fmt.Errorf("for-each-ref %s: %w", strings.Join(prefixes, " "), err)
 	}
 	refs := make(map[string]OID)
 	for _, line := range strings.Split(out, "\n") {
@@ -157,7 +162,7 @@ func (r *RefStore) ListRefs(prefix string) (map[string]OID, error) {
 		}
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
-			return nil, fmt.Errorf("for-each-ref %s: unexpected line %q", prefix, line)
+			return nil, fmt.Errorf("for-each-ref %s: unexpected line %q", strings.Join(prefixes, " "), line)
 		}
 		refs[fields[0]] = OID(fields[1])
 	}
@@ -180,6 +185,9 @@ func (r *RefStore) ListRefs(prefix string) (map[string]OID, error) {
 // text is never parsed, since its wording isn't stable across git
 // versions/servers.
 func (r *RefStore) CompareAndSwap(name string, next, prev OID) error {
+	if r.trackSnapshots && strings.HasPrefix(name, RefNamespace) {
+		return r.AtomicUpdate([]RefUpdate{{Name: name, Next: next, Prev: prev}})
+	}
 	_, err := r.git.OutputWithInput("", "update-ref", name, string(next), string(prev))
 	if err != nil {
 		return r.conflictError(name, prev, fmt.Errorf("update-ref %s: %w", name, err))
@@ -215,6 +223,13 @@ func (r *RefStore) conflictError(name string, prev OID, updateErr error) error {
 // "git update-ref --stdin" transaction (start/prepare/commit): if any
 // update's prev check fails, prepare fails and no ref in the batch moves.
 func (r *RefStore) AtomicUpdate(updates []RefUpdate) error {
+	if r.trackSnapshots && needsSnapshot(updates) {
+		marker, err := r.snapshotUpdate(updates)
+		if err != nil {
+			return err
+		}
+		updates = append(append([]RefUpdate(nil), updates...), marker)
+	}
 	var b strings.Builder
 	b.WriteString("start\n")
 	for _, u := range updates {

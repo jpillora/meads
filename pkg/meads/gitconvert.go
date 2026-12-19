@@ -51,7 +51,7 @@ func (g *GitStore) MoveTasksToFile(dst *Store) (int, error) {
 	}
 	hasOrigin := slices.Contains(strings.Fields(remotes), "origin")
 	if hasOrigin {
-		if err := g.git.Run("fetch", "--prune", "--no-prune-tags", "--no-tags", "--refmap=", "origin", FetchRefspec, wipeFetchRefspec); err != nil {
+		if err := g.git.Run("fetch", "--prune", "--no-prune-tags", "--no-tags", "--refmap=", "origin", FetchRefspec, wipeFetchRefspec, snapshotFetchRefspec); err != nil {
 			return 0, fmt.Errorf("fetching Meads refs from origin: %w", err)
 		}
 	}
@@ -102,6 +102,10 @@ func (g *GitStore) removeExportedRefs(local, remote map[string]OID, marker OID, 
 	if err != nil {
 		return err
 	}
+	localSnapshot, err := g.refs.resolveOptionalRef(SnapshotRef)
+	if err != nil {
+		return err
+	}
 	if hasOrigin {
 		if err := g.deleteOriginRefs(remote, wipe); err != nil {
 			return err
@@ -116,7 +120,10 @@ func (g *GitStore) removeExportedRefs(local, remote map[string]OID, marker OID, 
 	if err != nil {
 		return err
 	}
-	updates := []RefUpdate{{Name: WipeRef, Prev: localWipe, Next: wipe}}
+	updates := []RefUpdate{
+		{Name: WipeRef, Prev: localWipe, Next: wipe},
+		{Name: SnapshotRef, Prev: localSnapshot, Next: wipe},
+	}
 	for name, oid := range local {
 		updates = append(updates, RefUpdate{Name: name, Prev: oid, Next: ZeroOID})
 	}
@@ -144,12 +151,12 @@ func (g *GitStore) deleteOriginRefs(remote map[string]OID, wipe OID) error {
 	if err != nil {
 		return err
 	}
-	expected := string(previous)
-	if previous == ZeroOID {
-		expected = ""
+	state, err := g.refs.resolveOptionalRef(remoteSnapshotRef)
+	if err != nil {
+		return err
 	}
-	args := []string{"push", "--atomic", "--force-with-lease=" + WipeRef + ":" + expected}
-	updates := []string{string(wipe) + ":" + WipeRef}
+	args := []string{"push", "--atomic", snapshotLease(WipeRef, previous), snapshotLease(SnapshotRef, state)}
+	updates := []string{string(wipe) + ":" + WipeRef, string(wipe) + ":" + SnapshotRef}
 	for _, cached := range slices.Sorted(maps.Keys(remote)) {
 		name := RefNamespace + strings.TrimPrefix(cached, RemoteRefNamespace)
 		args = append(args, "--force-with-lease="+name+":"+string(remote[cached]))
@@ -159,11 +166,11 @@ func (g *GitStore) deleteOriginRefs(remote map[string]OID, wipe OID) error {
 	if err := g.git.Run(args...); err != nil {
 		return fmt.Errorf("publishing the Meads wipe on origin: %w", err)
 	}
-	remaining, err := g.git.Output("ls-remote", "--refs", "origin", RefNamespace+"*", WipeRef)
+	remaining, err := g.git.Output("ls-remote", "--refs", "--sort=refname", "origin", RefNamespace+"*", SnapshotRef, WipeRef)
 	if err != nil {
 		return fmt.Errorf("verifying Meads ref removal on origin: %w", err)
 	}
-	if remaining != string(wipe)+"\t"+WipeRef {
+	if remaining != string(wipe)+"\t"+SnapshotRef+"\n"+string(wipe)+"\t"+WipeRef {
 		return fmt.Errorf("origin does not match the empty Meads snapshot after conversion")
 	}
 	return nil

@@ -68,7 +68,7 @@ type GitStore struct {
 
 // NewGitStore creates a GitStore backed by git.
 func NewGitStore(git Git) *GitStore {
-	return &GitStore{refs: NewRefStore(git), git: git}
+	return &GitStore{refs: &RefStore{git: git, trackSnapshots: true}, git: git}
 }
 
 // TaskRef returns the full ref name for a task id.

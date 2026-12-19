@@ -163,7 +163,15 @@ func adoptOriginRefs(ctx context.Context, git Git, lsRemoteOut string) (taskRefs
 	if err := runContext(ctx, git, "fetch", "--atomic", "origin", "+"+RefNamespace+"*:"+RefNamespace+"*", wipeFetchRefspec); err != nil {
 		return 0, FetchRefspecNoOrigin, fmt.Errorf("adopting %s* from origin: %w", RefNamespace, err)
 	}
-	if err := NewGitStore(git).acknowledgeFetchedWipe(); err != nil {
+	gs := NewGitStore(git)
+	if err := gs.acknowledgeFetchedWipe(); err != nil {
+		return 0, FetchRefspecNoOrigin, err
+	}
+	marker, err := gs.refs.snapshotUpdate(nil)
+	if err != nil {
+		return 0, FetchRefspecNoOrigin, err
+	}
+	if err := gs.refs.AtomicUpdate([]RefUpdate{marker}); err != nil {
 		return 0, FetchRefspecNoOrigin, err
 	}
 	outcome, err = EnsureFetchRefspec(git)

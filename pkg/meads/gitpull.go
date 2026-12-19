@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"time"
 )
@@ -16,6 +17,9 @@ type IntegrateReport struct {
 	WipedAt time.Time
 	// FileMode means the wipe left this repository with no Git-mode refs.
 	FileMode bool
+	// Unchanged means the freshly fetched Meads refs match the local refs.
+	Unchanged bool
+	origin    *originSnapshot
 	// Imported lists ids that existed only on remote-tracking and were
 	// adopted locally (the local ref points at the very same commit the
 	// fetch landed, so the task's whole history comes with it). This is how
@@ -54,8 +58,8 @@ func (r *IntegrateReport) empty() bool {
 // exactly when the fetch failed, and integrating against stale state could
 // renumber against facts that are no longer true.
 //
-// The fetch includes all configured refspecs plus the wipe marker in one
-// atomic update, so integration sees both the task and wipe snapshots.
+// The fetch includes all configured refspecs plus the Meads state refs in
+// one atomic update, so state and task tips come from the same fetch.
 func (g *GitStore) Pull() (*IntegrateReport, error) {
 	return g.PullContext(context.Background())
 }
@@ -74,11 +78,19 @@ func (g *GitStore) PullContext(ctx context.Context) (*IntegrateReport, error) {
 		fileMode, err := g.fileModeAfterWipe()
 		return &IntegrateReport{FileMode: fileMode}, err
 	}
-	if err := runContext(ctx, g.git, "-c", "remote.origin.fetch="+wipeFetchRefspec, "fetch", "--atomic", "origin"); err != nil {
+	origin, seen, err := g.fetchSnapshot(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("fetching origin: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	var local map[string]OID
+	if origin != nil {
+		local, err = g.fetchedLocalRefs(seen)
+		if err != nil {
+			return nil, err
+		}
 	}
 	when, err := g.applyFetchedWipe()
 	if err != nil {
@@ -90,7 +102,23 @@ func (g *GitStore) PullContext(ctx context.Context) (*IntegrateReport, error) {
 	if fileMode, err := g.fileModeAfterWipe(); err != nil || fileMode {
 		return &IntegrateReport{FileMode: fileMode}, err
 	}
-	return g.Integrate()
+	if origin != nil && maps.Equal(local, origin.refs) {
+		matches, err := g.refs.snapshotMatches(origin.state, snapshotHash(local))
+		if err != nil {
+			return nil, err
+		}
+		if matches {
+			if err := g.CheckGitRefProtocol(); err != nil {
+				return nil, err
+			}
+			return &IntegrateReport{Unchanged: true, origin: origin}, nil
+		}
+	}
+	report, err := g.Integrate()
+	if report != nil {
+		report.origin = origin
+	}
+	return report, err
 }
 
 // Integrate reconciles local refs/meads/* with the last fetch's

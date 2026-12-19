@@ -151,8 +151,7 @@ type SyncReport struct {
 	Integrate *IntegrateReport
 	// PushOutput is the push attempt's combined output, verbatim and
 	// regardless of success: for a rejected push the output IS the
-	// diagnosis (see PushRejected). Empty for file backends, and when the
-	// push never ran at all because the context was already done.
+	// diagnosis (see PushRejected). Empty when sync finishes without a push.
 	PushOutput string
 	// Rejected reports the push was refused as non-fast-forward
 	// (PushRejected over PushOutput). It is deliberately NOT an error on
@@ -375,6 +374,7 @@ func (t GitTasks) HardDelete(id int) error {
 // integrates what arrived - adopting new tasks, fast-forwarding unmoved
 // ones, and re-homing contended local tasks at fresh ids via Doctor - so
 // the push that follows converges instead of rejecting non-fast-forward.
+// Matching snapshots return directly after fetching.
 // The push uses an explicit refspec at push time - never a configured
 // remote.origin.push, which would replace git's default matching/simple
 // push behaviour for ordinary branches too.
@@ -393,7 +393,7 @@ func (t GitTasks) Sync(ctx context.Context) (*SyncReport, error) {
 	if integrated != nil {
 		report.Integrate = integrated
 	}
-	if report.Integrate.FileMode {
+	if report.Integrate.FileMode || report.Integrate.Unchanged {
 		return report, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -405,11 +405,6 @@ func (t GitTasks) Sync(ctx context.Context) (*SyncReport, error) {
 	if errors.Is(pullErr, ErrGitRefProtocolUpgradeRequired) {
 		return report, pullErr
 	}
-	if pullErr != nil {
-		if err := t.gs.mayPushAfterPullFailure(ctx); err != nil {
-			return report, errors.Join(pullErr, err)
-		}
-	}
 	// Integration may have adopted an older/missing config marker. Re-stamp
 	// the local protocol immediately before advertising any refs.
 	if _, err := t.gs.EnsureGitRefProtocolVersion(); err != nil {
@@ -419,8 +414,7 @@ func (t GitTasks) Sync(ctx context.Context) (*SyncReport, error) {
 	// rejection is only diagnosable from git's own porcelain status lines
 	// (see PushRejected) - and it is captured on the FAILURE path too,
 	// which is the only path that has any.
-	refspec := RefNamespace + "*:" + RefNamespace + "*"
-	out, pushErr := combinedOutputContext(ctx, t.gs.git, "push", "--porcelain", "origin", refspec)
+	out, pushErr := t.gs.pushSnapshot(ctx, report.Integrate.origin)
 	report.PushOutput = out
 	report.Rejected = PushRejected(out)
 	// exec.ErrWaitDelay is the one "failure" that means the push SUCCEEDED.
