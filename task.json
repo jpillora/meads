@@ -1,1 +1,1 @@
-{"id":114,"title":"Complete git-to-file task migration","status":"open","priority":"P2","type":"bug","description":"Move tasks to the destination file, then remove the Meads Git refs and disable the Meads fetch mapping.","meta":{"created":"2026-12-19T04:07:32Z"}}
+{"id":114,"title":"Complete git-to-file task migration","status":"inprogress","priority":"P2","type":"bug","description":"Move tasks to the destination file, then remove the Meads Git refs and disable the Meads fetch mapping.","meta":{"created":"2026-12-19T04:07:32Z","updated":"2026-12-19T04:07:37Z"}}
